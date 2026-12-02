@@ -7,7 +7,7 @@ import { CacheStore } from "../src/stores/CacheStore"
 import { ConfigStore } from "../src/stores/ConfigStore"
 import { HistoryStore } from "../src/stores/HistoryStore"
 import { fetchPosts } from "../src/utils/fetchPosts"
-import { makeImageData, makePost } from "./helpers"
+import { makeImageData, makeListing, makePost } from "./helpers"
 
 vi.mock("../src/components/TimeDate", () => ({
   TimeDate: () => <div>Mock time</div>,
@@ -20,7 +20,8 @@ vi.mock("../src/components/Image", () => ({
   ),
 }))
 
-vi.mock("../src/utils/fetchPosts", () => ({
+vi.mock("../src/utils/fetchPosts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/utils/fetchPosts")>(),
   fetchPosts: vi.fn(),
 }))
 
@@ -39,6 +40,7 @@ describe("App", () => {
     await waitFor(() => {
       expect(fetchPostsMock).toHaveBeenCalledWith(
         expect.objectContaining({ q: 'flair:"Desktop"', sort: "top" }),
+        expect.any(AbortSignal),
       )
     })
 
@@ -97,6 +99,73 @@ describe("App", () => {
     expect(await screen.findByText(/no images found/i)).toBeInTheDocument()
     expect(screen.getByText(/try different filters/i)).toBeInTheDocument()
     expect(screen.queryByTestId("background-image")).not.toBeInTheDocument()
+    expect(AppStore.loaded).toBe(LoadState.LOADED)
+  })
+
+  it("offers sign-in when Reddit blocks requests and recovers on reroll", async () => {
+    const actual = await vi.importActual<typeof import("../src/utils/fetchPosts")>("../src/utils/fetchPosts")
+    fetchPostsMock.mockImplementation(actual.fetchPosts)
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("<html>Blocked</html>", { status: 403 }))
+      .mockResolvedValueOnce(makeListing([makePost()]))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { container } = render(<App />)
+
+    const signIn = await screen.findByRole("link", { name: "Sign in" })
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Network requests are being blocked by Reddit. Sign in to try again.",
+    )
+    expect(screen.queryByRole("link", { name: "Browse wallpapers on Reddit" })).not.toBeInTheDocument()
+    const loginUrl = new URL(signIn.getAttribute("href")!)
+    expect(loginUrl.origin + loginUrl.pathname).toBe("https://old.reddit.com/login/")
+    expect(loginUrl.searchParams.get("dest")).toBe("https://old.reddit.com/r/Animewallpaper/top/?t=year")
+    expect(screen.queryByText(/no images found/i)).not.toBeInTheDocument()
+    expect(container.querySelector(".attr-loader")).not.toBeInTheDocument()
+    expect(AppStore.loaded).toBe(LoadState.LOADED)
+    expect(CacheStore.lastUpdated).toBe(-1)
+    expect(CacheStore.data).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole("button", { name: "reroll" }))
+
+    expect(await screen.findByText("https://redd.it/abc123")).toBeInTheDocument()
+    fireEvent.load(screen.getByTestId("background-image"))
+    await waitFor(() => expect(AppStore.loaded).toBe(LoadState.LOADED))
+    expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument()
+    expect(CacheStore.data).toEqual([{ id: "abc123", title: "Wallpaper [1920x1080] (Artist)", url: "https://i.redd.it/wallpaper.jpg" }])
+  })
+
+  it("rerolls from expired cached posts when Reddit blocks search", async () => {
+    const actual = await vi.importActual<typeof import("../src/utils/fetchPosts")>("../src/utils/fetchPosts")
+    fetchPostsMock.mockImplementation(actual.fetchPosts)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("Blocked", { status: 403 })))
+    const expiredAt = Date.now() - 25 * 60 * 60 * 1000
+    const cachedPost = makePost({ id: "cached", url: "https://i.redd.it/cached.jpg" })
+    CacheStore.lastUpdated = expiredAt
+    CacheStore.data = [cachedPost]
+
+    render(<App />)
+
+    expect(await screen.findByRole("link", { name: "Sign in" })).toBeInTheDocument()
+    expect(screen.getByTestId("background-image")).toHaveAttribute("src", cachedPost.url)
+    expect(AppStore.loaded).toBe(LoadState.LOADED)
+    expect(CacheStore.lastUpdated).toBe(expiredAt)
+    expect(CacheStore.data).toEqual([cachedPost])
+  })
+
+  it("keeps the previous wallpaper when search fails", async () => {
+    fetchPostsMock.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    HistoryStore.history = [makeImageData()]
+    HistoryStore.i = 0
+
+    render(<App />)
+
+    expect(await screen.findByText(/couldn’t load wallpapers/i)).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument()
+    expect(screen.getByTestId("background-image")).toHaveAttribute(
+      "src",
+      "https://i.redd.it/wallpaper.jpg",
+    )
     expect(AppStore.loaded).toBe(LoadState.LOADED)
   })
 

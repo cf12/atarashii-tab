@@ -38,16 +38,15 @@ export function makePost(overrides: Record<string, unknown> = {}) {
   }
 }
 
-export function makeListing(
-  children: Array<Record<string, unknown>>,
-  after: string | null = null,
-) {
-  return {
+export function makeListing(posts: Array<Record<string, unknown>>, after: string | null = null) {
+  return Response.json({
     data: {
       after,
-      children: children.map((data) => ({ data })),
+      children: posts.map((post) => ({
+        data: { link_flair_text: "Desktop", over_18: false, ...post },
+      })),
     },
-  }
+  })
 }
 
 export function makeImageData(overrides: Partial<ImageData> = {}): ImageData {

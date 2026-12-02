@@ -44,10 +44,10 @@ describe("Pickeable Fields", async () => {
     })
   })
 
-  it("should change to sort=relevance, t=hour if picked", async () => {
+  it("should change to sort=hot, t=hour if picked", async () => {
     const { user } = setup()
 
-    const pickedSortEl = screen.getByText(/relevance/)
+    const pickedSortEl = screen.getByText("hot")
     const pickedTEl = screen.getByText(/hour/)
 
     await user.click(pickedSortEl)
