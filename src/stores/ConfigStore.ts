@@ -9,7 +9,7 @@ export const PRIMARY_COLOR_PRESETS = [
 ] as const
 
 export const CONFIG_STATE_PICKABLE_FIELDS_MAP = {
-  sort: ["relevance", "hot", "top", "new"],
+  sort: ["hot", "top", "new"],
   t: ["hour", "day", "week", "month", "year", "all"],
 }
 
@@ -86,6 +86,10 @@ export const { store: ConfigStore } = await persist<ConfigState>(
   },
   "config"
 )
+
+if (!CONFIG_STATE_PICKABLE_FIELDS_MAP.sort.includes(ConfigStore.sort)) {
+  ConfigStore.sort = "top"
+}
 
 export const toggle = (key: keyof ConfigStateToggleableFields) => {
   ConfigStore[key] = !ConfigStore[key]

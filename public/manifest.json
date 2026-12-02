@@ -9,8 +9,9 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
+  "permissions": ["scripting"],
   "host_permissions": [
-    "https://www.reddit.com/r/Animewallpaper/search.json*",
+    "https://old.reddit.com/*",
     "https://i.redd.it/"
   ]
 }

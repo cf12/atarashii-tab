@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { FaHeart, FaReddit, FaSadTear, FaSync } from "react-icons/fa"
 import { PuffLoader } from "react-spinners"
 
@@ -23,16 +23,17 @@ import {
   pushPostToHistory,
   type RedditPost,
 } from "./stores/HistoryStore"
-import { fetchPosts } from "./utils/fetchPosts"
+import { fetchPosts, RedditListingError, redditLoginPage } from "./utils/fetchPosts"
 import MenuButton from "./components/MenuButton"
+
+type SearchError = "access" | "request" | null
 
 function App() {
   const { loaded, showRollOverlay } = useSnapshot(AppStore)
   const config = useSnapshot(ConfigStore)
   const cache = useSnapshot(CacheStore)
   const { history, i } = useSnapshot(HistoryStore)
-
-  // const [modalOpen, setModalOpen] = useState(false)
+  const [searchError, setSearchError] = useState<SearchError>(null)
 
   useEffect(() => {
     document.documentElement.style.setProperty(
@@ -57,10 +58,12 @@ function App() {
     if (config.incognito || config.pinned || loaded !== LoadState.FETCH_NEW)
       return
 
-    let ignore = false
+    const request = new AbortController()
+    const { signal } = request
 
     async function run() {
-      let posts: RedditPost[] = []
+      let posts = cache.data as RedditPost[]
+      let errorState: SearchError = null
 
       // Cache for 24 hours
       if (
@@ -68,19 +71,30 @@ function App() {
         Date.now() - cache.lastUpdated >= 1000 * 60 * 60 * 24
       ) {
         console.log("[i] Fetching w/ config:", config)
-        posts = await fetchPosts(config)
+        try {
+          posts = await fetchPosts(config, signal)
+        } catch (error) {
+          if (signal.aborted) return
 
-        if (!ignore) {
+          const accessDenied =
+            error instanceof RedditListingError &&
+            (error.status === 401 || error.status === 403)
+          errorState = accessDenied ? "access" : "request"
+        }
+
+        if (!signal.aborted && !errorState) {
           CacheStore.lastUpdated = Date.now()
           CacheStore.data = posts
         }
       } else {
         console.log("[i] Using cached posts")
-        posts = cache.data as RedditPost[]
       }
 
-      if (!posts.length || ignore) {
-        if (!ignore) setLoaded(LoadState.LOADED)
+      if (signal.aborted) return
+
+      setSearchError(errorState)
+      if (!posts.length) {
+        setLoaded(LoadState.LOADED)
         return
       }
 
@@ -90,13 +104,13 @@ function App() {
       console.log("[i] Loading post:", post)
 
       pushPostToHistory(post, num, posts.length)
-      setLoaded(LoadState.LOADING)
+      setLoaded(errorState ? LoadState.LOADED : LoadState.LOADING)
     }
 
     run()
 
     return () => {
-      ignore = true
+      request.abort()
     }
   }, [cache.data, cache.lastUpdated, config, loaded])
 
@@ -106,6 +120,22 @@ function App() {
         ? history[i] || history[history.length - 1]
         : null
       : undefined
+  let visibleSearchError = null
+  if (loaded === LoadState.LOADED && !config.incognito) {
+    if (searchError === "access") {
+      visibleSearchError = (
+        <>
+          Network requests are being blocked by Reddit.{" "}
+          <a href={redditLoginPage(config)} target="_blank" rel="noopener noreferrer">
+            Sign in
+          </a>{" "}
+          to try again.
+        </>
+      )
+    } else if (searchError === "request") {
+      visibleSearchError = "Couldn’t load wallpapers from Reddit. Try again later."
+    }
+  }
 
   return (
     <div className={showRollOverlay ? "roll-flashing" : ""}>
@@ -144,7 +174,8 @@ function App() {
               <p className="attr-from to-load to-delay-3">
                 {data === null ? (
                   <strong>
-                    No images found <FaSadTear size={20} />
+                    {visibleSearchError ? "Wallpaper feed unavailable" : "No images found"}{" "}
+                    <FaSadTear size={20} />
                   </strong>
                 ) : (
                   <>
@@ -156,17 +187,23 @@ function App() {
                 )}
               </p>
 
-              <p className="attr-bottom to-load to-delay-4">
-                {data === null ? (
-                  <>Try different filters! • Reddit down perhaps?</>
-                ) : (
-                  <>
-                    Post <strong>#{(data?.nums[0] || 0) + 1}</strong> of{" "}
-                    <strong>{data?.nums[1]}</strong> •{" "}
-                    <a href={data?.link}>{data?.link}</a>
-                  </>
-                )}
-              </p>
+              {data === null ? (
+                <p className="attr-bottom to-load to-delay-4" role="status">
+                  {visibleSearchError || "Try different filters!"}
+                </p>
+              ) : (
+                <p className="attr-bottom to-load to-delay-4">
+                  Post <strong>#{(data?.nums[0] || 0) + 1}</strong> of{" "}
+                  <strong>{data?.nums[1]}</strong> •{" "}
+                  <a href={data?.link}>{data?.link}</a>
+                </p>
+              )}
+
+              {data && visibleSearchError && (
+                <p className="attr-bottom to-load to-delay-4" role="status">
+                  {visibleSearchError}
+                </p>
+              )}
 
               {loaded !== LoadState.LOADED && !config.incognito && (
                 <span className="attr-loader">
